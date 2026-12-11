@@ -1,0 +1,56 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: meter
+      POSTGRES_PASSWORD: meter
+      POSTGRES_DB: meter
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meter -h 127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  mock-utility-api:
+    # Provided by EcoMetricx. Unreliable on purpose. Don't change it; build around it.
+    build: ./mock-utility-api
+    ports:
+      - "${MOCK_PORT:-8080}:8080"
+    environment:
+      # You may change these in .env to test your code. We run with the defaults.
+      FAIL_503_RATE: ${FAIL_503_RATE:-0.10}
+      DUPLICATE_RATE: ${DUPLICATE_RATE:-0.01}
+      CORRECTIONS_ENABLED: ${CORRECTIONS_ENABLED:-true}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://meter:meter@db:5432/meter
+      UTILITY_API_BASE_URL: http://mock-utility-api:8080
+      # Reload notices code changes on every OS (needed on Windows with Docker Desktop).
+      WATCHFILES_FORCE_POLLING: "true"
+      # Don't write __pycache__ folders into your repo.
+      PYTHONDONTWRITEBYTECODE: "1"
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      mock-utility-api:
+        condition: service_healthy
+    volumes:
+      - .:/code
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+volumes:
+  pgdata:
