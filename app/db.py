@@ -1,4 +1,4 @@
-"""Database connection helper. The schema is yours to design."""
+"""PostgreSQL connection and schema initialization helpers."""
 
 from pathlib import Path
 
