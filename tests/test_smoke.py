@@ -13,6 +13,12 @@ def test_health_responds():
     assert response.json()["db"] in {"ok", "unreachable"}
 
 
+def test_dashboard_is_served():
+    response = TestClient(app).get("/")
+    assert response.status_code == 200
+    assert "Meter Data Dashboard" in response.text
+
+
 def test_ingest_parses_date():
     assert parse_args(["--date", "2026-11-01"]).date == dt.date(2026, 11, 1)
     assert parse_args(["--date", "2026-11-01", "--all"]).all

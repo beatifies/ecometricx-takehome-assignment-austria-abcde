@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Meter Data Dashboard</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      color: #172033;
+      background: #f3f6fa;
+    }
+
+    * { box-sizing: border-box; }
+
+    body { margin: 0; }
+
+    main {
+      width: min(1100px, calc(100% - 32px));
+      margin: 36px auto;
+    }
+
+    h1, h2, p { margin-top: 0; }
+    h1 { margin-bottom: 6px; font-size: 1.8rem; }
+    h2 { font-size: 1.15rem; }
+    .muted, .hint { color: #64748b; }
+    .hint { font-size: .9rem; }
+
+    .toolbar, .panel, .stat {
+      background: #fff;
+      border: 1px solid #dfe6ef;
+      border-radius: 12px;
+      box-shadow: 0 2px 8px #1720330a;
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: end;
+      gap: 12px;
+      margin: 24px 0;
+      padding: 18px;
+    }
+
+    label { display: grid; gap: 6px; font-size: .9rem; font-weight: 600; }
+    input, select, button {
+      min-height: 40px;
+      padding: 8px 11px;
+      border: 1px solid #cbd5e1;
+      border-radius: 7px;
+      background: #fff;
+      color: inherit;
+      font: inherit;
+    }
+
+    button {
+      border-color: #1d4ed8;
+      background: #1d4ed8;
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:hover { background: #1e40af; }
+    button:disabled { opacity: .6; cursor: wait; }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .stat { padding: 18px; }
+    .stat-label { color: #64748b; font-size: .9rem; }
+    .stat-value { display: block; margin-top: 6px; font-size: 1.7rem; font-weight: 700; }
+    .panel { margin-bottom: 18px; padding: 20px; }
+    .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: 10px 8px; border-bottom: 1px solid #e8edf3; vertical-align: top; }
+    th { color: #64748b; font-size: .8rem; text-transform: uppercase; }
+    td.error { min-width: 240px; overflow-wrap: anywhere; color: #991b1b; }
+    .empty { color: #64748b; padding: 12px 0; }
+
+    #chart { display: grid; gap: 8px; margin-top: 16px; }
+    .hour-row {
+      display: grid;
+      grid-template-columns: 150px minmax(100px, 1fr) 120px;
+      align-items: center;
+      gap: 12px;
+      min-height: 28px;
+      font-size: .85rem;
+    }
+
+    .hour-label { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .bar-track { height: 16px; overflow: hidden; border-radius: 8px; background: #e8eef7; }
+    .bar { height: 100%; min-width: 2px; border-radius: inherit; background: #2563eb; }
+    .bar.has-gaps { background: #dc2626; }
+    .hour-value { text-align: right; font-variant-numeric: tabular-nums; }
+    .gap { display: block; color: #b91c1c; font-size: .75rem; }
+    .status { min-height: 1.3em; color: #475569; }
+    .status.error { color: #b91c1c; }
+
+    @media (max-width: 650px) {
+      main { margin-top: 22px; }
+      .toolbar, .panel-heading { align-items: stretch; flex-direction: column; }
+      .stats { grid-template-columns: 1fr; gap: 9px; }
+      .stat { padding: 13px 16px; }
+      .hour-row { grid-template-columns: 125px minmax(50px, 1fr) 100px; gap: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Meter Data Dashboard</h1>
+      <p class="muted">Daily ingestion status and customer electricity usage</p>
+    </header>
+
+    <form class="toolbar" id="run-form">
+      <label for="date">California local date
+        <input id="date" name="date" type="date" value="2026-11-01" required>
+      </label>
+      <button id="load-button" type="submit">Load date</button>
+      <span class="status" id="run-message" role="status" aria-live="polite"></span>
+    </form>
+
+    <section class="stats" aria-label="Run summary">
+      <div class="stat"><span class="stat-label">Succeeded</span><strong class="stat-value" id="succeeded">—</strong></div>
+      <div class="stat"><span class="stat-label">Failed</span><strong class="stat-value" id="failed">—</strong></div>
+      <div class="stat"><span class="stat-label">Missing readings</span><strong class="stat-value" id="missing-total">—</strong></div>
+    </section>
+
+    <section class="panel">
+      <h2>Failed customers</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Customer</th><th>Attempts</th><th>Last error</th><th>Missing</th></tr></thead>
+          <tbody id="failed-customers"><tr><td class="empty" colspan="4">Choose a date to load run status.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-heading">
+        <div>
+          <h2>Hourly customer usage</h2>
+          <p class="hint">Red bars mark hours with missing 15-minute readings. Hour offsets distinguish the repeated DST hour.</p>
+        </div>
+        <label for="customer">Customer
+          <select id="customer" disabled><option value="">Load a date first</option></select>
+        </label>
+      </div>
+      <p class="status" id="usage-message" role="status" aria-live="polite"></p>
+      <div id="chart" aria-label="Hourly usage chart"></div>
+    </section>
+  </main>
+
+  <script>
+    const dateInput = document.querySelector("#date");
+    const customerSelect = document.querySelector("#customer");
+    const runMessage = document.querySelector("#run-message");
+    const usageMessage = document.querySelector("#usage-message");
+    const failedRows = document.querySelector("#failed-customers");
+    const chart = document.querySelector("#chart");
+    let currentRun = null;
+
+    function showMessage(element, message, isError = false) {
+      element.textContent = message;
+      element.classList.toggle("error", isError);
+    }
+
+    async function readResponse(response) {
+      const body = await response.json();
+      if (!response.ok) {
+        throw new Error(body.error?.message || `Request failed (${response.status})`);
+      }
+      return body;
+    }
+
+    function makeCell(text, className = "") {
+      const cell = document.createElement("td");
+      cell.textContent = text;
+      if (className) cell.className = className;
+      return cell;
+    }
+
+    function renderFailedCustomers(customers) {
+      failedRows.replaceChildren();
+      const failed = customers.filter(customer => customer.status === "failed");
+      if (failed.length === 0) {
+        const row = document.createElement("tr");
+        const cell = makeCell("No failed customers for this date.");
+        cell.colSpan = 4;
+        cell.className = "empty";
+        row.append(cell);
+        failedRows.append(row);
+        return;
+      }
+
+      for (const customer of failed) {
+        const row = document.createElement("tr");
+        row.append(
+          makeCell(String(customer.customer_id)),
+          makeCell(String(customer.attempts)),
+          makeCell(customer.last_error || "No error details", "error"),
+          makeCell(customer.missing_readings === null ? "Unknown" : String(customer.missing_readings))
+        );
+        failedRows.append(row);
+      }
+    }
+
+    function setCustomers(customers) {
+      customerSelect.replaceChildren();
+      const available = customers.filter(customer => customer.missing_readings !== null);
+      if (available.length === 0) {
+        customerSelect.add(new Option("No successful customer data", ""));
+        customerSelect.disabled = true;
+        return;
+      }
+
+      customerSelect.add(new Option("Select a customer", ""));
+      for (const customer of available) {
+        customerSelect.add(new Option(`Customer ${customer.customer_id}`, customer.customer_id));
+      }
+      customerSelect.disabled = false;
+    }
+
+    function renderUsage(usage) {
+      chart.replaceChildren();
+      const maxKwh = Math.max(0, ...usage.hours.map(hour => hour.kwh)) || 1;
+      for (const hour of usage.hours) {
+        const row = document.createElement("div");
+        row.className = "hour-row";
+
+        const label = document.createElement("span");
+        label.className = "hour-label";
+        const localTime = hour.hour_start.slice(11, 16);
+        const offset = hour.hour_start.slice(19);
+        label.textContent = `${localTime} (${offset})`;
+
+        const track = document.createElement("div");
+        track.className = "bar-track";
+        track.setAttribute("aria-label", `${hour.kwh} kWh`);
+        const bar = document.createElement("div");
+        bar.className = hour.missing_readings > 0 ? "bar has-gaps" : "bar";
+        bar.style.width = `${Math.max(1, (hour.kwh / maxKwh) * 100)}%`;
+        track.append(bar);
+
+        const value = document.createElement("span");
+        value.className = "hour-value";
+        value.textContent = `${hour.kwh.toFixed(3)} kWh`;
+        if (hour.missing_readings > 0) {
+          const gap = document.createElement("span");
+          gap.className = "gap";
+          gap.textContent = `${hour.missing_readings} missing`;
+          value.append(gap);
+        }
+
+        row.append(label, track, value);
+        chart.append(row);
+      }
+    }
+
+    async function loadUsage() {
+      chart.replaceChildren();
+      if (!customerSelect.value || !currentRun) return;
+      showMessage(usageMessage, "Loading hourly usage…");
+      try {
+        const query = new URLSearchParams({ date: currentRun.date });
+        const response = await fetch(
+          `/customers/${customerSelect.value}/usage?${query}`
+        );
+        const usage = await readResponse(response);
+        renderUsage(usage);
+        showMessage(usageMessage, `Showing ${usage.hours.length} local hours.`);
+      } catch (error) {
+        showMessage(usageMessage, error.message, true);
+      }
+    }
+
+    async function loadRun(event) {
+      event?.preventDefault();
+      const button = document.querySelector("#load-button");
+      button.disabled = true;
+      currentRun = null;
+      chart.replaceChildren();
+      customerSelect.replaceChildren(new Option("Loading…", ""));
+      customerSelect.disabled = true;
+      showMessage(runMessage, "Loading run status…");
+      showMessage(usageMessage, "");
+
+      try {
+        const response = await fetch(`/runs/${encodeURIComponent(dateInput.value)}`);
+        currentRun = await readResponse(response);
+        const succeeded = currentRun.customers.filter(customer => customer.status === "succeeded").length;
+        const failed = currentRun.customers.filter(customer => customer.status === "failed").length;
+        document.querySelector("#succeeded").textContent = String(succeeded);
+        document.querySelector("#failed").textContent = String(failed);
+        document.querySelector("#missing-total").textContent = String(currentRun.missing_readings_total);
+        renderFailedCustomers(currentRun.customers);
+        setCustomers(currentRun.customers);
+        showMessage(runMessage, `Loaded ${currentRun.customers.length} customers.`);
+      } catch (error) {
+        document.querySelector("#succeeded").textContent = "—";
+        document.querySelector("#failed").textContent = "—";
+        document.querySelector("#missing-total").textContent = "—";
+        failedRows.replaceChildren();
+        const row = document.createElement("tr");
+        const cell = makeCell(error.message);
+        cell.colSpan = 4;
+        cell.className = "empty";
+        row.append(cell);
+        failedRows.append(row);
+        customerSelect.replaceChildren(new Option("No data available", ""));
+        showMessage(runMessage, error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    document.querySelector("#run-form").addEventListener("submit", loadRun);
+    customerSelect.addEventListener("change", loadUsage);
+    loadRun();
+  </script>
+</body>
+</html>

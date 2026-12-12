@@ -1,11 +1,13 @@
 from contextlib import asynccontextmanager
 import datetime as dt
 from decimal import Decimal
+from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
+from fastapi.staticfiles import StaticFiles
 
 from app import db
 from app.errors import register_exception_handlers
@@ -129,4 +131,8 @@ def get_customer_usage(
     return CustomerUsageResponse(customer_id=customer_id, date=date, hours=hours)
 
 
-# TODO: the dashboard (served from here or as its own service, your choice)
+app.mount(
+    "/",
+    StaticFiles(directory=Path(__file__).with_name("static"), html=True),
+    name="dashboard",
+)
