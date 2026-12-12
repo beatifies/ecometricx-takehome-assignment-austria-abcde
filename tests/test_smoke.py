@@ -15,6 +15,7 @@ def test_health_responds():
 
 def test_ingest_parses_date():
     assert parse_args(["--date", "2026-11-01"]).date == dt.date(2026, 11, 1)
+    assert parse_args(["--date", "2026-11-01", "--all"]).all
 
 
 def test_http_errors_use_standard_envelope():
