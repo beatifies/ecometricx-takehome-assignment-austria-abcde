@@ -1,12 +1,29 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
+from pydantic import BaseModel
 
 from app import db
+from app.errors import register_exception_handlers
 
-app = FastAPI(title="Meter Data Service")
+
+class HealthResponse(BaseModel):
+    status: str
+    db: str
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    db.init_schema()
+    yield
+
+
+app = FastAPI(title="Meter Data Service", lifespan=lifespan)
+register_exception_handlers(app)
 
 
 @app.get("/health")
-def health() -> dict:
+def health() -> HealthResponse:
     return {"status": "ok", "db": "ok" if db.ping() else "unreachable"}
 
 

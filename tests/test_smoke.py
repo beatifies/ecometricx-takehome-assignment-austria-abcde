@@ -10,7 +10,16 @@ def test_health_responds():
     response = TestClient(app).get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+    assert response.json()["db"] in {"ok", "unreachable"}
 
 
 def test_ingest_parses_date():
     assert parse_args(["--date", "2026-11-01"]).date == dt.date(2026, 11, 1)
+
+
+def test_http_errors_use_standard_envelope():
+    response = TestClient(app).get("/missing")
+    assert response.status_code == 404
+    assert response.json() == {
+        "error": {"code": "NOT_FOUND", "message": "Not Found"}
+    }
