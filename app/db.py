@@ -1,5 +1,6 @@
 """PostgreSQL connection and schema initialization helpers."""
 
+import datetime as dt
 from pathlib import Path
 
 import psycopg
@@ -33,6 +34,37 @@ def upsert_customers(customers: list[tuple[int, str, str]]) -> None:
                 """,
                 customers,
             )
+
+
+def customer_ids_to_fetch(
+    local_date: dt.date, fetch_all: bool = False
+) -> list[int]:
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT c.id
+            FROM customers AS c
+            LEFT JOIN fetch_status AS f
+              ON f.customer_id = c.id AND f.local_date = %s
+            WHERE %s OR f.customer_id IS NULL OR f.status = 'failed'
+            ORDER BY c.id
+            """,
+            (local_date, fetch_all),
+        ).fetchall()
+    return [row[0] for row in rows]
+
+
+def missing_readings_total(local_date: dt.date) -> int:
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT COALESCE(SUM(missing_readings), 0)
+            FROM fetch_status
+            WHERE local_date = %s AND missing_readings IS NOT NULL
+            """,
+            (local_date,),
+        ).fetchone()
+    return row[0]
 
 
 def ping() -> bool:

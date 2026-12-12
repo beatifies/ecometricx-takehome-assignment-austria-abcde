@@ -22,6 +22,11 @@ from ingest.storage import expected_readings, store_success
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="ingest", description="Ingest one day of meter reads.")
     parser.add_argument("--date", required=True, type=dt.date.fromisoformat, help="Local date, YYYY-MM-DD")
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Fetch every customer, including those that already succeeded",
+    )
     return parser.parse_args(argv)
 
 
@@ -54,18 +59,20 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"ERROR: could not save customer list: {exc}", file=sys.stderr)
                 raise SystemExit(1) from exc
 
+            fetch_ids = set(db.customer_ids_to_fetch(args.date, args.all))
+            to_fetch = [customer for customer in customers if customer.id in fetch_ids]
+            skipped = len(customers) - len(to_fetch)
             succeeded = 0
             failed = 0
-            missing_readings_total = 0
             print(
                 f"Ingest {args.date}: expected "
                 f"{expected_readings(args.date)} readings per customer"
             )
             print(
                 f"Customers: {len(customers)} total, "
-                f"{len(customers)} to fetch, 0 skipped"
+                f"{len(to_fetch)} to fetch, {skipped} skipped"
             )
-            for customer in customers:
+            for customer in to_fetch:
                 try:
                     result = client.get_reads(customer.id, args.date)
                 except FetchError as exc:
@@ -80,7 +87,6 @@ def main(argv: list[str] | None = None) -> None:
                         result.reads,
                     )
                     succeeded += 1
-                    missing_readings_total += missing_readings
                     print(
                         f"Fetched customer {customer.id}: "
                         f"{readings_count} unique readings, "
@@ -94,7 +100,7 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Result: {succeeded} succeeded, {failed} failed")
     print(
         "Missing readings (customers with data): "
-        f"{missing_readings_total}"
+        f"{db.missing_readings_total(args.date)}"
     )
 
 

@@ -1,6 +1,7 @@
 import datetime as dt
 from decimal import Decimal
 
+from app import db
 from ingest.client import Read
 from ingest.storage import expected_readings, store_success
 
@@ -59,3 +60,39 @@ def test_storage_deduplicates_and_only_replaces_with_higher_revision(
 
     assert stored == (Decimal("0.800"), 2)
     assert status == ("succeeded", 1, 1, 99)
+    assert db.missing_readings_total(day) == 99
+
+
+def test_customer_fetch_selection_skips_success_and_includes_failed_or_unseen(
+    isolated_schema,
+):
+    day = dt.date(2026, 11, 1)
+    with isolated_schema() as conn:
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """
+                INSERT INTO customers (id, meter_id, city)
+                VALUES (%s, %s, %s)
+                """,
+                [
+                    (1, "MTR-100037", "San Jose"),
+                    (2, "MTR-100074", "Sunnyvale"),
+                    (3, "MTR-100111", "Palo Alto"),
+                    (4, "MTR-100148", "Gilroy"),
+                ],
+            )
+            cursor.executemany(
+                """
+                INSERT INTO fetch_status
+                    (customer_id, local_date, status, attempts, last_error, last_attempt_at)
+                VALUES (%s, %s, %s, 1, %s, now())
+                """,
+                [
+                    (1, day, "succeeded", None),
+                    (2, day, "failed", "temporary failure"),
+                    (4, day, "succeeded", None),
+                ],
+            )
+
+    assert db.customer_ids_to_fetch(day) == [2, 3]
+    assert db.customer_ids_to_fetch(day, fetch_all=True) == [1, 2, 3, 4]

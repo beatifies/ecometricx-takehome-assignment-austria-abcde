@@ -58,7 +58,13 @@ def test_ingest_continues_after_customer_fetch_failure(monkeypatch, capsys):
     monkeypatch.setattr(
         ingest_command.db, "upsert_customers", saved_customers.extend
     )
+    monkeypatch.setattr(
+        ingest_command.db,
+        "customer_ids_to_fetch",
+        lambda _, fetch_all: [1, 2, 3],
+    )
     monkeypatch.setattr(ingest_command, "expected_readings", lambda _: 100)
+    monkeypatch.setattr(ingest_command.db, "missing_readings_total", lambda _: 198)
 
     def store_result(customer_id, meter_id, day, attempts, reads):
         saved_results.append((customer_id, meter_id, day, attempts, reads))
@@ -90,6 +96,7 @@ def test_ingest_continues_after_customer_fetch_failure(monkeypatch, capsys):
     ]
     assert "Result: 2 succeeded, 1 failed" in output.out
     assert "Missing readings (customers with data): 198" in output.out
+    assert "3 total, 3 to fetch, 0 skipped" in output.out
     assert "FAILED customer 2" in output.err
 
 
@@ -117,3 +124,37 @@ def test_customer_list_failure_exits_without_saving_customers(
     assert error.value.code == 1
     assert saved_customers == []
     assert "Nothing was written" in output.err
+
+
+def test_all_option_requests_successful_customers_again(monkeypatch, capsys):
+    customers = [
+        Customer(1, "MTR-100037", "San Jose"),
+        Customer(2, "MTR-100074", "Sunnyvale"),
+    ]
+    client = FakeUtilityClient(customers)
+    fetch_all_values = []
+
+    def select_customer_ids(_, fetch_all):
+        fetch_all_values.append(fetch_all)
+        return [1, 2] if fetch_all else [2]
+
+    monkeypatch.setattr(ingest_command.db, "init_schema", lambda: None)
+    monkeypatch.setattr(ingest_command.db, "upsert_customers", lambda _: None)
+    monkeypatch.setattr(
+        ingest_command.db,
+        "customer_ids_to_fetch",
+        select_customer_ids,
+    )
+    monkeypatch.setattr(ingest_command, "expected_readings", lambda _: 100)
+    monkeypatch.setattr(ingest_command.db, "missing_readings_total", lambda _: 198)
+    monkeypatch.setattr(
+        ingest_command, "store_success", lambda *_: (1, 99)
+    )
+    monkeypatch.setattr(ingest_command, "UtilityApiClient", lambda _: client)
+
+    ingest_command.main(["--date", "2026-11-01", "--all"])
+
+    output = capsys.readouterr()
+    assert fetch_all_values == [True]
+    assert client.requested_customer_ids == [1, 2]
+    assert "2 total, 2 to fetch, 0 skipped" in output.out
