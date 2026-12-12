@@ -1,0 +1,112 @@
+import datetime as dt
+from decimal import Decimal
+
+import pytest
+
+from ingest import __main__ as ingest_command
+from ingest.client import Customer, FetchError, Read, Reads
+
+
+class FakeUtilityClient:
+    def __init__(self, customers, failures=None):
+        self.customers = customers
+        self.failures = failures or {}
+        self.requested_customer_ids = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return None
+
+    def get_customers(self):
+        if isinstance(self.customers, Exception):
+            raise self.customers
+        return self.customers
+
+    def get_reads(self, customer_id, _):
+        self.requested_customer_ids.append(customer_id)
+        if customer_id in self.failures:
+            raise self.failures[customer_id]
+        return Reads(
+            attempts=1,
+            reads=[
+                Read(
+                    interval_start=dt.datetime(
+                        2026, 11, 1, 7, tzinfo=dt.timezone.utc
+                    ),
+                    kwh=Decimal("0"),
+                    revision=1,
+                )
+            ],
+        )
+
+
+def test_ingest_continues_after_customer_fetch_failure(monkeypatch, capsys):
+    customers = [
+        Customer(1, "MTR-100037", "San Jose"),
+        Customer(2, "MTR-100074", "Sunnyvale"),
+        Customer(3, "MTR-100111", "Palo Alto"),
+    ]
+    client = FakeUtilityClient(
+        customers,
+        failures={2: FetchError("HTTP 503 after 5 attempts", attempts=5)},
+    )
+    saved_customers = []
+    saved_readings = []
+    monkeypatch.setattr(ingest_command.db, "init_schema", lambda: None)
+    monkeypatch.setattr(
+        ingest_command.db, "upsert_customers", saved_customers.extend
+    )
+    monkeypatch.setattr(
+        ingest_command.db,
+        "insert_readings",
+        lambda meter_id, readings: saved_readings.append((meter_id, readings)),
+    )
+    monkeypatch.setattr(
+        ingest_command,
+        "UtilityApiClient",
+        lambda _: client,
+    )
+
+    ingest_command.main(["--date", "2026-11-01"])
+
+    output = capsys.readouterr()
+    assert saved_customers == [
+        (1, "MTR-100037", "San Jose"),
+        (2, "MTR-100074", "Sunnyvale"),
+        (3, "MTR-100111", "Palo Alto"),
+    ]
+    assert client.requested_customer_ids == [1, 2, 3]
+    assert [meter_id for meter_id, _ in saved_readings] == [
+        "MTR-100037",
+        "MTR-100111",
+    ]
+    assert "Result: 2 succeeded, 1 failed" in output.out
+    assert "FAILED customer 2" in output.err
+
+
+def test_customer_list_failure_exits_without_saving_customers(
+    monkeypatch, capsys
+):
+    client = FakeUtilityClient(
+        FetchError("HTTP 503 after 5 attempts", attempts=5)
+    )
+    saved_customers = []
+    monkeypatch.setattr(ingest_command.db, "init_schema", lambda: None)
+    monkeypatch.setattr(
+        ingest_command.db, "upsert_customers", saved_customers.extend
+    )
+    monkeypatch.setattr(
+        ingest_command,
+        "UtilityApiClient",
+        lambda _: client,
+    )
+
+    with pytest.raises(SystemExit) as error:
+        ingest_command.main(["--date", "2026-11-01"])
+
+    output = capsys.readouterr()
+    assert error.value.code == 1
+    assert saved_customers == []
+    assert "Nothing was written" in output.err
