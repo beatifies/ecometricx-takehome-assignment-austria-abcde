@@ -16,6 +16,7 @@ import psycopg
 from app import db
 from app.config import UTILITY_API_BASE_URL
 from ingest.client import FetchError, UtilityApiClient
+from ingest.storage import expected_readings, store_success
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -55,6 +56,11 @@ def main(argv: list[str] | None = None) -> None:
 
             succeeded = 0
             failed = 0
+            missing_readings_total = 0
+            print(
+                f"Ingest {args.date}: expected "
+                f"{expected_readings(args.date)} readings per customer"
+            )
             print(
                 f"Customers: {len(customers)} total, "
                 f"{len(customers)} to fetch, 0 skipped"
@@ -66,17 +72,19 @@ def main(argv: list[str] | None = None) -> None:
                     failed += 1
                     print(f"FAILED customer {customer.id}: {exc}", file=sys.stderr)
                 else:
-                    db.insert_readings(
+                    readings_count, missing_readings = store_success(
+                        customer.id,
                         customer.meter_id,
-                        [
-                            (read.interval_start, read.kwh, read.revision)
-                            for read in result.reads
-                        ],
+                        args.date,
+                        result.attempts,
+                        result.reads,
                     )
                     succeeded += 1
+                    missing_readings_total += missing_readings
                     print(
                         f"Fetched customer {customer.id}: "
-                        f"{len(result.reads)} reading records received"
+                        f"{readings_count} unique readings, "
+                        f"{missing_readings} missing"
                     )
 
     except psycopg.Error as exc:
@@ -84,6 +92,10 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(1) from exc
 
     print(f"Result: {succeeded} succeeded, {failed} failed")
+    print(
+        "Missing readings (customers with data): "
+        f"{missing_readings_total}"
+    )
 
 
 if __name__ == "__main__":

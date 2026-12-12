@@ -1,8 +1,6 @@
 """PostgreSQL connection and schema initialization helpers."""
 
-import datetime as dt
 from pathlib import Path
-from decimal import Decimal
 
 import psycopg
 
@@ -34,24 +32,6 @@ def upsert_customers(customers: list[tuple[int, str, str]]) -> None:
                 SET meter_id = EXCLUDED.meter_id, city = EXCLUDED.city
                 """,
                 customers,
-            )
-
-
-def insert_readings(
-    meter_id: str, readings: list[tuple[dt.datetime, Decimal, int]]
-) -> None:
-    with connect() as conn:
-        with conn.cursor() as cursor:
-            cursor.executemany(
-                """
-                INSERT INTO readings (meter_id, interval_start, kwh, revision)
-                VALUES (%s, %s, %s, %s)
-                ON CONFLICT (meter_id, interval_start) DO NOTHING
-                """,
-                [
-                    (meter_id, interval_start, kwh, revision)
-                    for interval_start, kwh, revision in readings
-                ],
             )
 
 

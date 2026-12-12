@@ -53,15 +53,21 @@ def test_ingest_continues_after_customer_fetch_failure(monkeypatch, capsys):
         failures={2: FetchError("HTTP 503 after 5 attempts", attempts=5)},
     )
     saved_customers = []
-    saved_readings = []
+    saved_results = []
     monkeypatch.setattr(ingest_command.db, "init_schema", lambda: None)
     monkeypatch.setattr(
         ingest_command.db, "upsert_customers", saved_customers.extend
     )
+    monkeypatch.setattr(ingest_command, "expected_readings", lambda _: 100)
+
+    def store_result(customer_id, meter_id, day, attempts, reads):
+        saved_results.append((customer_id, meter_id, day, attempts, reads))
+        return 1, 99
+
     monkeypatch.setattr(
-        ingest_command.db,
-        "insert_readings",
-        lambda meter_id, readings: saved_readings.append((meter_id, readings)),
+        ingest_command,
+        "store_success",
+        store_result,
     )
     monkeypatch.setattr(
         ingest_command,
@@ -78,11 +84,12 @@ def test_ingest_continues_after_customer_fetch_failure(monkeypatch, capsys):
         (3, "MTR-100111", "Palo Alto"),
     ]
     assert client.requested_customer_ids == [1, 2, 3]
-    assert [meter_id for meter_id, _ in saved_readings] == [
-        "MTR-100037",
-        "MTR-100111",
+    assert [customer_id for customer_id, *_ in saved_results] == [
+        1,
+        3,
     ]
     assert "Result: 2 succeeded, 1 failed" in output.out
+    assert "Missing readings (customers with data): 198" in output.out
     assert "FAILED customer 2" in output.err
 
 
