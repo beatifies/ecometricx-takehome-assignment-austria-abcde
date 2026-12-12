@@ -10,6 +10,8 @@ Inside Docker:
 import argparse
 import datetime as dt
 
+from app import db
+
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="ingest", description="Ingest one day of meter reads.")
@@ -19,6 +21,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    db.init_schema()
     print(f"TODO: ingest reads for {args.date}")
 
 

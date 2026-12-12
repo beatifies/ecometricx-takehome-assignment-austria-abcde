@@ -41,6 +41,11 @@ Then:
 - Mock utility API docs: http://localhost:8080/docs
 - Postgres: `localhost:5432`, user, password and database all `meter`
 
+### Connect with DBeaver
+
+Create a PostgreSQL connection with host `localhost`, database `meter`, username `meter`, and password `meter`.
+Use port `5432`, or the value of `DB_PORT` in `.env` if you changed the published database port.
+
 In a second terminal, while `docker compose up` is running:
 
 ```bash
