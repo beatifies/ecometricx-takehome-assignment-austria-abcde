@@ -67,6 +67,25 @@ def missing_readings_total(local_date: dt.date) -> int:
     return row[0]
 
 
+def run_status(
+    local_date: dt.date,
+) -> list[tuple[int, str, str | None, int, int | None, int]]:
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT f.customer_id, f.status, f.last_error, f.attempts,
+                   f.missing_readings,
+                   COALESCE(SUM(f.missing_readings) OVER (), 0)
+                       AS total_missing_readings
+            FROM fetch_status AS f
+            WHERE f.local_date = %s
+            ORDER BY f.customer_id
+            """,
+            (local_date,),
+        ).fetchall()
+    return rows
+
+
 def ping() -> bool:
     try:
         with connect() as conn:
