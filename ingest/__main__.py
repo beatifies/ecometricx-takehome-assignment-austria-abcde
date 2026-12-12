@@ -9,8 +9,13 @@ Inside Docker:
 
 import argparse
 import datetime as dt
+import sys
+
+import psycopg
 
 from app import db
+from app.config import UTILITY_API_BASE_URL
+from ingest.client import FetchError, UtilityApiClient
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -21,8 +26,64 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    db.init_schema()
-    print(f"TODO: ingest reads for {args.date}")
+    try:
+        db.init_schema()
+    except psycopg.Error as exc:
+        print(f"ERROR: could not initialize database: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+
+    try:
+        with UtilityApiClient(UTILITY_API_BASE_URL) as client:
+            try:
+                customers = client.get_customers()
+            except FetchError as exc:
+                print(
+                    f"ERROR: could not fetch customer list: {exc}. Nothing was written.",
+                    file=sys.stderr,
+                )
+                raise SystemExit(1) from exc
+
+            try:
+                customer_rows = [
+                    (customer.id, customer.meter_id, customer.city)
+                    for customer in customers
+                ]
+                db.upsert_customers(customer_rows)
+            except psycopg.Error as exc:
+                print(f"ERROR: could not save customer list: {exc}", file=sys.stderr)
+                raise SystemExit(1) from exc
+
+            succeeded = 0
+            failed = 0
+            print(
+                f"Customers: {len(customers)} total, "
+                f"{len(customers)} to fetch, 0 skipped"
+            )
+            for customer in customers:
+                try:
+                    result = client.get_reads(customer.id, args.date)
+                except FetchError as exc:
+                    failed += 1
+                    print(f"FAILED customer {customer.id}: {exc}", file=sys.stderr)
+                else:
+                    db.insert_readings(
+                        customer.meter_id,
+                        [
+                            (read.interval_start, read.kwh, read.revision)
+                            for read in result.reads
+                        ],
+                    )
+                    succeeded += 1
+                    print(
+                        f"Fetched customer {customer.id}: "
+                        f"{len(result.reads)} reading records received"
+                    )
+
+    except psycopg.Error as exc:
+        print(f"ERROR: database operation failed: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+
+    print(f"Result: {succeeded} succeeded, {failed} failed")
 
 
 if __name__ == "__main__":
