@@ -1,13 +1,16 @@
 """PostgreSQL connection and schema initialization helpers."""
 
 import datetime as dt
+from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import psycopg
 
 from app.config import DATABASE_URL
 
 SCHEMA_FILE = Path(__file__).with_name("schema.sql")
+LOCAL_TZ = ZoneInfo("America/Los_Angeles")
 
 
 def connect() -> psycopg.Connection:
@@ -84,6 +87,46 @@ def run_status(
             (local_date,),
         ).fetchall()
     return rows
+
+
+def customer_readings_for_date(
+    customer_id: int,
+    local_date: dt.date,
+) -> list[tuple[dt.datetime, Decimal]] | None:
+    start = dt.datetime.combine(local_date, dt.time.min, tzinfo=LOCAL_TZ)
+    end = dt.datetime.combine(
+        local_date + dt.timedelta(days=1), dt.time.min, tzinfo=LOCAL_TZ
+    )
+    with connect() as conn:
+        customer = conn.execute(
+            """
+            SELECT c.meter_id
+            FROM customers AS c
+            JOIN fetch_status AS f ON f.customer_id = c.id
+            WHERE c.id = %s AND f.local_date = %s
+              AND f.last_success_at IS NOT NULL
+            """,
+            (customer_id, local_date),
+        ).fetchone()
+        if customer is None:
+            return None
+
+        readings = conn.execute(
+            """
+            SELECT interval_start, kwh
+            FROM readings
+            WHERE meter_id = %s
+              AND interval_start >= %s
+              AND interval_start < %s
+            ORDER BY interval_start
+            """,
+            (
+                customer[0],
+                start.astimezone(dt.timezone.utc),
+                end.astimezone(dt.timezone.utc),
+            ),
+        ).fetchall()
+    return readings
 
 
 def ping() -> bool:
