@@ -16,7 +16,7 @@ import psycopg
 from app import db
 from app.config import UTILITY_API_BASE_URL
 from ingest.client import FetchError, UtilityApiClient
-from ingest.storage import expected_readings, store_success
+from ingest.storage import expected_readings, store_failure, store_success
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -77,6 +77,12 @@ def main(argv: list[str] | None = None) -> None:
                     result = client.get_reads(customer.id, args.date)
                 except FetchError as exc:
                     failed += 1
+                    store_failure(
+                        customer.id,
+                        args.date,
+                        exc.attempts,
+                        exc.message,
+                    )
                     print(f"FAILED customer {customer.id}: {exc}", file=sys.stderr)
                 else:
                     readings_count, missing_readings = store_success(

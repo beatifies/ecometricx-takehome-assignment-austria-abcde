@@ -54,6 +54,7 @@ def test_ingest_continues_after_customer_fetch_failure(monkeypatch, capsys):
     )
     saved_customers = []
     saved_results = []
+    saved_failures = []
     monkeypatch.setattr(ingest_command.db, "init_schema", lambda: None)
     monkeypatch.setattr(
         ingest_command.db, "upsert_customers", saved_customers.extend
@@ -77,6 +78,13 @@ def test_ingest_continues_after_customer_fetch_failure(monkeypatch, capsys):
     )
     monkeypatch.setattr(
         ingest_command,
+        "store_failure",
+        lambda customer_id, day, attempts, error: saved_failures.append(
+            (customer_id, day, attempts, error)
+        ),
+    )
+    monkeypatch.setattr(
+        ingest_command,
         "UtilityApiClient",
         lambda _: client,
     )
@@ -93,6 +101,9 @@ def test_ingest_continues_after_customer_fetch_failure(monkeypatch, capsys):
     assert [customer_id for customer_id, *_ in saved_results] == [
         1,
         3,
+    ]
+    assert saved_failures == [
+        (2, dt.date(2026, 11, 1), 5, "HTTP 503 after 5 attempts")
     ]
     assert "Result: 2 succeeded, 1 failed" in output.out
     assert "Missing readings (customers with data): 198" in output.out

@@ -89,3 +89,27 @@ def store_success(
             )
 
     return readings_count, missing_readings
+
+
+def store_failure(
+    customer_id: int,
+    local_date: date,
+    attempts: int,
+    error: str,
+) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO fetch_status (
+                customer_id, local_date, status, attempts, last_error,
+                last_attempt_at
+            )
+            VALUES (%s, %s, 'failed', %s, %s, now())
+            ON CONFLICT (customer_id, local_date) DO UPDATE
+            SET status = 'failed',
+                attempts = EXCLUDED.attempts,
+                last_error = EXCLUDED.last_error,
+                last_attempt_at = now()
+            """,
+            (customer_id, local_date, attempts, error),
+        )
