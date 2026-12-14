@@ -1,10 +1,16 @@
 import datetime as dt
 from decimal import Decimal
 
+import httpx
 import pytest
 
 from ingest import __main__ as ingest_command
-from ingest.client import Customer, FetchError, Read, Reads
+from ingest.client import Customer, FetchError, Read, Reads, UtilityApiClient
+
+
+def _mock_http_client(handler):
+    transport = httpx.MockTransport(handler)
+    return httpx.Client(transport=transport)
 
 
 class FakeUtilityClient:
@@ -169,3 +175,168 @@ def test_all_option_requests_successful_customers_again(monkeypatch, capsys):
     assert fetch_all_values == [True]
     assert client.requested_customer_ids == [1, 2]
     assert "2 total, 2 to fetch, 0 skipped" in output.out
+
+
+def test_retry_then_success_stores_readings(
+    isolated_schema, monkeypatch, capsys
+):
+    day = dt.date(2026, 11, 1)
+    reads_requests = 0
+
+    def handler(request):
+        nonlocal reads_requests
+        if request.url.path == "/customers":
+            return httpx.Response(
+                200,
+                json=[{"id": 1, "meter_id": "MTR-100037", "city": "San Jose"}],
+            )
+        if request.url.path == "/customers/1/reads":
+            reads_requests += 1
+            if reads_requests == 1:
+                return httpx.Response(
+                    503, json={"detail": "Temporary upstream failure"}
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "reads": [
+                        {
+                            "interval_start": "2026-11-01T07:00:00Z",
+                            "kwh": "0.500",
+                            "revision": 1,
+                        },
+                        {
+                            "interval_start": "2026-11-01T07:15:00Z",
+                            "kwh": "0.750",
+                            "revision": 1,
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    with _mock_http_client(handler) as http_client:
+        utility_client = UtilityApiClient(
+            "http://utility.test",
+            client=http_client,
+            max_attempts=3,
+            backoff_base=0,
+            backoff_cap=0,
+            sleep=lambda _: None,
+        )
+        monkeypatch.setattr(
+            ingest_command,
+            "UtilityApiClient",
+            lambda _: utility_client,
+        )
+
+        ingest_command.main(["--date", day.isoformat()])
+
+    output = capsys.readouterr()
+    with isolated_schema() as conn:
+        readings = conn.execute(
+            """
+            SELECT interval_start, kwh, revision
+            FROM readings
+            WHERE meter_id = 'MTR-100037'
+            ORDER BY interval_start
+            """
+        ).fetchall()
+        status = conn.execute(
+            """
+            SELECT status, attempts, last_error, readings_count,
+                   missing_readings
+            FROM fetch_status
+            WHERE customer_id = 1 AND local_date = %s
+            """,
+            (day,),
+        ).fetchone()
+
+    assert reads_requests == 2
+    assert readings == [
+        (
+            dt.datetime(2026, 11, 1, 7, tzinfo=dt.timezone.utc),
+            Decimal("0.500"),
+            1,
+        ),
+        (
+            dt.datetime(2026, 11, 1, 7, 15, tzinfo=dt.timezone.utc),
+            Decimal("0.750"),
+            1,
+        ),
+    ]
+    assert status == ("succeeded", 2, None, 2, 98)
+    assert "Result: 1 succeeded, 0 failed" in output.out
+
+
+def test_reingesting_date_leaves_database_rows_unchanged(
+    isolated_schema, monkeypatch, capsys
+):
+    day = dt.date(2026, 11, 2)
+    reads_requests = 0
+
+    def handler(request):
+        nonlocal reads_requests
+        if request.url.path == "/customers":
+            return httpx.Response(
+                200,
+                json=[{"id": 1, "meter_id": "MTR-100037", "city": "San Jose"}],
+            )
+        if request.url.path == "/customers/1/reads":
+            reads_requests += 1
+            return httpx.Response(
+                200,
+                json={
+                    "reads": [
+                        {
+                            "interval_start": "2026-11-02T07:00:00Z",
+                            "kwh": "0.400",
+                            "revision": 1,
+                        },
+                        {
+                            "interval_start": "2026-11-02T07:15:00Z",
+                            "kwh": "0.600",
+                            "revision": 1,
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    with _mock_http_client(handler) as http_client:
+        utility_client = UtilityApiClient(
+            "http://utility.test",
+            client=http_client,
+            sleep=lambda _: None,
+        )
+        monkeypatch.setattr(
+            ingest_command,
+            "UtilityApiClient",
+            lambda _: utility_client,
+        )
+
+        ingest_command.main(["--date", day.isoformat()])
+        with isolated_schema() as conn:
+            rows_after_first_run = conn.execute(
+                """
+                SELECT meter_id, interval_start, kwh, revision
+                FROM readings
+                ORDER BY meter_id, interval_start
+                """
+            ).fetchall()
+
+        ingest_command.main(["--date", day.isoformat()])
+        output = capsys.readouterr()
+
+    with isolated_schema() as conn:
+        rows_after_second_run = conn.execute(
+            """
+            SELECT meter_id, interval_start, kwh, revision
+            FROM readings
+            ORDER BY meter_id, interval_start
+            """
+        ).fetchall()
+
+    assert rows_after_second_run == rows_after_first_run
+    assert reads_requests == 1
+    assert "1 total, 0 to fetch, 1 skipped" in output.out
