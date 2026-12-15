@@ -84,3 +84,87 @@ Any new mock container starts with an empty memory of earlier fetches, so correc
 ## Questions
 
 Email catalin@ecometricx.com.
+
+## Current implementation
+
+The starter-repo description above records what was provided initially. The completed service also includes:
+
+- A daily ingestion command that fetches meter readings from the utility API, records customer fetch status, and stores readings in PostgreSQL.
+- A `--all` option for `python -m ingest --date YYYY-MM-DD` to fetch every customer, including customers already successfully fetched for that date. Without `--all`, previously successful customers are skipped.
+- `GET /runs/{date}` for per-customer fetch status and the missing-reading total.
+- `GET /customers/{customer_id}/usage?date={date}` for hourly usage and missing-reading counts.
+- A dashboard at <http://localhost:8000/> and interactive API documentation at <http://localhost:8000/docs>.
+
+The tests use the configured PostgreSQL database with temporary, isolated schemas that are removed after each test. Ingestion tests use a controlled HTTP transport rather than requiring the live mock utility API.
+
+
+this is my current workflow to test everything using docker commands 
+
+docker commands so i dont forget haha
+
+run and build
+docker compose up --build -d
+
+
+run test and service test
+docker compose run --rm app pytest -q 
+
+ingest a date
+docker compose run --rm app python -m ingest --date 2026-11-01
+
+
+check db using docker commands 
+docker compose exec db psql -U meter -d meter -c "SELECT status, count(*) FROM fetch_status WHERE local_date = '2026-11-01' GROUP BY status;"
+docker compose exec db psql -U meter -d meter -c "SELECT COALESCE(SUM(missing_readings), 0) AS missing_total FROM fetch_status WHERE local_date = '2026-11-01' AND missing_readings IS NOT NULL;"
+
+
+now simulations for fail rate and duplication rate (always change it back to the default rates in between failure and duplications)
+
+-> change .env to
+ (fail rate)
+0.6 fail rate
+0.01 duplicate rate
+corrections enabled : true
+
+then run this commands
+
+docker compose up -d --force-recreate mock-utility-api
+docker compose run --rm app python -m ingest --date 2026-11-01 --all
+docker compose exec db psql -U meter -d meter -c "SELECT customer_id, status, attempts, last_error FROM fetch_status WHERE local_date = '2026-11-01' AND status = 'failed' ORDER BY customer_id;"
+
+(duplication)
+
+0 fail rate
+1.0 duplicate rate
+corrections enabled : false
+
+then run this commands
+
+docker compose up -d --force-recreate mock-utility-api
+docker compose run --rm app python -m ingest --date 2026-11-01 --all
+docker compose exec db psql -U meter -d meter -c "SELECT COUNT(*) AS stored_rows FROM readings WHERE meter_id = 'MTR-100037' AND interval_start >= '2026-11-01 07:00:00+00' AND interval_start < '2026-11-02 08:00:00+00';"
+
+command to check duplication
+
+docker compose exec mock-utility-api python -c "import urllib.request,json,collections; d=json.load(urllib.request.urlopen('http://localhost:8080/customers/1/reads?date=2026-11-01')); c=collections.Counter(x['interval_start'] for x in d['reads']); print('returned:',len(d['reads']),'unique:',len(c),'duplicate copies:',sum(n-1 for n in c.values()))"
+
+
+to check if there is no duplcation in ingestion
+
+docker compose exec db psql -U meter -d meter -c "SELECT COUNT(*) AS stored_rows, COUNT(DISTINCT interval_start) AS unique_intervals FROM readings WHERE meter_id = 'MTR-100037' AND interval_start >= '2026-11-01 07:00:00+00' AND interval_start < '2026-11-02 08:00:00+00';"
+
+to reset everything to default
+
+fail rate 0.10
+duplicate rate 0.01
+true
+
+docker compose up -d --force-recreate mock-utility-api
+
+to check if the values is back to default 
+
+docker compose exec mock-utility-api python -c "import os; print(os.getenv('FAIL_503_RATE'), os.getenv('DUPLICATE_RATE'), os.getenv('CORRECTIONS_ENABLED'))"
+
+
+then to close -> docker compose down
+

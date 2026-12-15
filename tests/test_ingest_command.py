@@ -325,7 +325,8 @@ def test_reingesting_date_leaves_database_rows_unchanged(
                 """
             ).fetchall()
 
-        ingest_command.main(["--date", day.isoformat()])
+        ingest_command.main(["--date", day.isoformat(), "--all"])
+        #ingest_command.main(["--date", day.isoformat()])
         output = capsys.readouterr()
 
     with isolated_schema() as conn:
@@ -338,5 +339,5 @@ def test_reingesting_date_leaves_database_rows_unchanged(
         ).fetchall()
 
     assert rows_after_second_run == rows_after_first_run
-    assert reads_requests == 1
-    assert "1 total, 0 to fetch, 1 skipped" in output.out
+    assert reads_requests == 2
+    assert "1 total, 1 to fetch, 0 skipped" in output.out
